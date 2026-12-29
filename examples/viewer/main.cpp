@@ -76,7 +76,7 @@ bool parseNumber(std::string_view text, Number& value) {
 }
 
 constexpr const char* usage =
-    "usage: PartoViewer [model] [surroundings.hdr] [--samples N] [--time SECONDS] [--output render.png]\n";
+    "usage: PartoViewer [model] [surroundings.hdr] [--samples N] [--time SECONDS] [--clamp BRIGHTNESS] [--output render.png]\n";
 
 }
 
@@ -105,11 +105,16 @@ int main(int argc, char* argv[]) {
         const std::string_view argument = argv[i];
         const std::string_view value = i + 1 < argc ? argv[i + 1] : "";
         double seconds = 0;
+        float brightness = 0;
         if (argument == "--samples" && parseNumber(value, settings.maxSamples) && settings.maxSamples > 0) {
             ++i;
         }
         else if (argument == "--time" && parseNumber(value, seconds) && seconds > 0) {
             settings.timeLimit = Parto::Seconds{seconds};
+            ++i;
+        }
+        else if (argument == "--clamp" && parseNumber(value, brightness) && brightness > 0 && std::isfinite(brightness)) {
+            settings.fireflyClamp = brightness;
             ++i;
         }
         else if (argument == "--output" && hasExtension(value, ".png")) {

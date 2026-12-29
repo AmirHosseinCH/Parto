@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <deque>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -62,6 +64,7 @@ void loadGlad(GLFunctionLoader loader) {
 }
 
 constexpr int localSize = 8;
+constexpr std::size_t maxQueuedSamples = 2;
 constexpr GLuint imageBinding = 0;
 constexpr GLuint accumulationBinding = 1;
 constexpr GLuint cameraBinding = 0;
@@ -89,6 +92,7 @@ constexpr GLuint environmentTextureUnit = 2;
 constexpr GLuint environmentRowBinding = 8;
 constexpr GLuint environmentTexelBinding = 9;
 constexpr GLint environmentSizeLocation = 8;
+constexpr GLint fireflyClampLocation = 9;
 
 GLuint groupCount(int pixels) {
     return static_cast<GLuint>((pixels + localSize - 1) / localSize);
@@ -504,9 +508,11 @@ struct RenderEngine::Impl {
     std::optional<Seconds> timeLimit;
     std::chrono::steady_clock::time_point startTime;
     std::uint32_t maxDepth = defaultMaxDepth;
+    std::optional<float> fireflyClamp;
     float exposure = 0.0f;
     ToneMapping toneMapping = ToneMapping::PbrNeutral;
     bool imageCurrent = false;
+    std::deque<Fence> queuedSamples;
 
     void uploadCamera(const Scene& scene) {
         const CameraUBO cameraData = cameraUBO(scene.getCamera(), width, height);
@@ -654,6 +660,7 @@ struct RenderEngine::Impl {
 
         glUniform1ui(sampleIndexLocation, sampleCount);
         glUniform1ui(maxDepthLocation, maxDepth);
+        glUniform1f(fireflyClampLocation, fireflyClamp.value_or(std::numeric_limits<float>::max()));
 
         glBindBufferBase(GL_UNIFORM_BUFFER, cameraBinding, cameraBuffer.id());
         sphereBuffer.bind(sphereBinding);
@@ -676,6 +683,16 @@ struct RenderEngine::Impl {
         glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
         ++sampleCount;
         imageCurrent = false;
+        throttle();
+    }
+
+    void throttle() {
+        queuedSamples.push_back(createFence());
+        glFlush();
+        if (queuedSamples.size() > maxQueuedSamples) {
+            glClientWaitSync(queuedSamples.front().get(), GL_SYNC_FLUSH_COMMANDS_BIT, std::numeric_limits<GLuint64>::max());
+            queuedSamples.pop_front();
+        }
     }
 
     void updateImage() {
@@ -819,6 +836,20 @@ void RenderEngine::setMaxDepth(std::uint32_t maxDepth) {
 
 std::uint32_t RenderEngine::getMaxDepth() const {
     return impl->maxDepth;
+}
+
+void RenderEngine::setFireflyClamp(std::optional<float> maxBrightness) {
+    if (maxBrightness && !(*maxBrightness > 0.0f && std::isfinite(*maxBrightness))) {
+        throw std::invalid_argument{"RenderEngine::setFireflyClamp: maxBrightness must be finite and more than 0."};
+    }
+    if (maxBrightness != impl->fireflyClamp) {
+        impl->fireflyClamp = maxBrightness;
+        impl->sampleCount = 0;
+    }
+}
+
+std::optional<float> RenderEngine::getFireflyClamp() const {
+    return impl->fireflyClamp;
 }
 
 void RenderEngine::setExposure(float stops) {

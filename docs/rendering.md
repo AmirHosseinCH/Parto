@@ -66,7 +66,7 @@ int main() {
 | --- | --- |
 | `setScene(const Scene*)` | Picks the scene to render. `nullptr` renders black. The scene must stay alive while the engine uses it. |
 | `resize(width, height)` | Sets the image size in pixels (at least 1×1). A new size starts the picture over. Nothing is rendered until the first `resize`. |
-| `render()` | Uploads any scene changes, then adds one sample, unless the render [is finished](#finishing-a-render). |
+| `render()` | Uploads any scene changes, then adds one sample, unless the render [is finished](#finishing-a-render). It returns without waiting for the sample, but waits while the GPU is more than two samples behind, so work never piles up. |
 | `present(framebuffer, width, height)` | Copies the image into an OpenGL framebuffer, stretched to `width × height` with smooth filtering. It doesn't render anything. |
 | `getSampleCount()` | Samples per pixel so far. |
 
@@ -80,6 +80,7 @@ Scene changes are picked up by the next `render()`, which starts the picture ove
 | `setMaxSamples(n)` | `Parto::defaultMaxSamples` (10000) | 1 or more | No: it stops at `n`, and raising it carries on |
 | `setTimeLimit(seconds)` | none (`std::nullopt`) | more than 0, or `std::nullopt` | No |
 | `setMaxDepth(n)` | `Parto::defaultMaxDepth` (8) | 1 or more | Yes |
+| `setFireflyClamp(brightness)` | none (`std::nullopt`) | more than 0, or `std::nullopt` | Yes |
 | `setExposure(stops)` | `0` | −20 to +20 (`Parto::maxExposure`) | No |
 | `setToneMapping(mode)` | `ToneMapping::PbrNeutral` | `PbrNeutral`, `Agx`, `None` | No |
 
@@ -88,6 +89,11 @@ Each has a matching getter (`getMaxSamples()`, ...). Values outside the allowed 
 
 - **Max depth** is how many surfaces one light path may hit. 1 shows direct light only; each step up adds one
   more bounce of light bouncing off other surfaces. 8 is plenty for most scenes; lower is faster.
+- **Firefly clamp** removes fireflies: single pixels that flash very bright when a rare light path is found,
+  such as light that bounces off a shiny surface onto a rough one. It caps how bright one sample of bounced
+  light can be, in the scene's light units before exposure; 10 is a good start. Only light that has bounced off
+  two or more surfaces is capped, so lights, the sky, direct lighting and mirror images of lights stay exact.
+  Bounced light comes out a little darker than it should, more so the lower the cap.
 - **Exposure** is in stops: +1 doubles the brightness, −1 halves it.
 - **Tone mapping** turns the rendered light, which can be far brighter than a screen can show, into
   displayable colours. `PbrNeutral` keeps colours close to the material colours. `Agx` is more filmic and
@@ -115,8 +121,6 @@ if (engine.isFinished()) {
   and `isFinished()` becomes `false` again.
 - Raising the sample limit, or lifting the time limit with `setTimeLimit(std::nullopt)`, carries on from where
   it stopped.
-- The time is measured on the CPU. If you call `render()` many times without waiting for the GPU, the GPU
-  can still be working after the limit passes; see [Rendering in a loop](#rendering-in-a-loop).
 
 ## Reading the image
 
@@ -130,23 +134,6 @@ and tone mapping applied. It is the size given to `resize()`, 8-bit RGBA with al
 Before the first `resize()` it is empty (width 0); after a `resize()` and before a `render()` it is black.
 
 After changing exposure or tone mapping, call `render()` once before `readImage()` to get the new look.
-
-## Rendering in a loop
-
-When you render without a window, nothing makes the CPU wait for the GPU, so hundreds of `render()` calls
-can be queued up at once. Some drivers give up after a few seconds of queued work and reset the GPU,
-and you get a black image. Wait for the GPU every few dozen samples:
-
-```cpp
-while (!engine.isFinished()) {
-    engine.render();
-    if (engine.getSampleCount() % 32 == 0) {
-        glFinish();
-    }
-}
-```
-
-In a window loop, `glfwSwapBuffers` (or your toolkit's equivalent) already does this.
 
 ## Threads and contexts
 

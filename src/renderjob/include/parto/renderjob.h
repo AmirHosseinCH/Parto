@@ -22,6 +22,7 @@ struct RenderJobSettings {
     std::uint32_t maxSamples{defaultMaxSamples};
     std::optional<Seconds> timeLimit{};
     std::uint32_t maxDepth{defaultMaxDepth};
+    std::optional<float> fireflyClamp{};
     float exposure{0.0f};
     ToneMapping toneMapping{ToneMapping::PbrNeutral};
 };

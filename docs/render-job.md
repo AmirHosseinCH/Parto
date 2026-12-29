@@ -12,10 +12,10 @@ job.run();
 
 | Function | What it does |
 | --- | --- |
-| `RenderJob(settings)` | Opens the window and creates the engine. Throws `std::runtime_error` if there is no display or no OpenGL 4.6, and `std::invalid_argument` for a bad setting. |
+| `RenderJob(settings)` | Creates the window, hidden until `run()`, and the engine. Throws `std::runtime_error` if there is no display or no OpenGL 4.6, and `std::invalid_argument` for a bad setting. |
 | `setScene(Scene*)` | Picks the scene to render. The camera controls change this scene's camera, so it isn't `const`. The scene must stay alive while the job runs. |
 | `onFinished(callback)` | Calls `callback(image)` when the render finishes (see below). |
-| `run()` | Renders until the window is closed, then returns. |
+| `run()` | Shows the window and renders until it is closed, then returns. |
 
 ## Settings
 
@@ -32,6 +32,7 @@ job.run();
 | `maxSamples` | `Parto::defaultMaxSamples` (10000) | Stop after this many samples per pixel |
 | `timeLimit` | none | Stop after this long, as a `Parto::Seconds` |
 | `maxDepth` | `Parto::defaultMaxDepth` (8) | Bounces of light; see [Rendering](rendering.md#settings) |
+| `fireflyClamp` | none | Cap on bounced light, to remove fireflies; see [Rendering](rendering.md#settings) |
 | `exposure` | `0` | In stops; you can change it while it runs |
 | `toneMapping` | `ToneMapping::PbrNeutral` | You can change it while it runs |
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+#include <type_traits>
 #include <utility>
 
 #include <glad/glad.h>
@@ -49,9 +51,14 @@ struct BufferDeleter {
     void operator()(GLuint id) const { glDeleteBuffers(1, &id); }
 };
 
+struct SyncDeleter {
+    void operator()(GLsync sync) const { glDeleteSync(sync); }
+};
+
 using Texture = GLObject<TextureDeleter>;
 using Framebuffer = GLObject<FramebufferDeleter>;
 using Buffer = GLObject<BufferDeleter>;
+using Fence = std::unique_ptr<std::remove_pointer_t<GLsync>, SyncDeleter>;
 
 inline Texture createTexture2D(GLenum format, int width, int height) {
     GLuint id = 0;
@@ -91,6 +98,10 @@ inline Buffer createBuffer(GLsizeiptr size, GLbitfield flags) {
     Buffer buffer{id};
     glNamedBufferStorage(id, size, nullptr, flags);
     return buffer;
+}
+
+inline Fence createFence() {
+    return Fence{glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0)};
 }
 
 }

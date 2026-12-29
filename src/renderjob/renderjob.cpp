@@ -63,7 +63,12 @@ Camera turned(const Camera& camera, float yawDegrees, float pitchDegrees) {
 }
 
 GLFWwindow* createWindow(const RenderJobSettings& settings) {
+    if (settings.width < 1 || settings.height < 1) {
+        throw std::invalid_argument{"RenderJob: width and height must be at least 1."};
+    }
+
     glfwDefaultWindowHints();
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
@@ -126,6 +131,7 @@ RenderJob::RenderJob(const RenderJobSettings& settings)
     engine.setMaxSamples(settings.maxSamples);
     engine.setTimeLimit(settings.timeLimit);
     engine.setMaxDepth(settings.maxDepth);
+    engine.setFireflyClamp(settings.fireflyClamp);
     engine.setExposure(settings.exposure);
     engine.setToneMapping(settings.toneMapping);
 
@@ -137,6 +143,7 @@ RenderJob::~RenderJob() = default;
 
 void RenderJob::run() {
     glfwMakeContextCurrent(window.get());
+    glfwShowWindow(window.get());
 
     double lastTime = glfwGetTime();
     while (!glfwWindowShouldClose(window.get())) {
