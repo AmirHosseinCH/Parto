@@ -111,9 +111,6 @@ int main() {
         engine.setMaxSamples(256);
         while (!engine.isFinished()) {
             engine.render();
-            if (engine.getSampleCount() % 32 == 0) {
-                glFinish();   // let the GPU catch up; see "Rendering in a loop" in rendering.md
-            }
         }
         Parto::saveImage("render.png", engine.readImage());
         std::cout << "Saved render.png\n";

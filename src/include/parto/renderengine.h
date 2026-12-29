@@ -57,6 +57,9 @@ public:
     void setMaxDepth(std::uint32_t maxDepth);
     std::uint32_t getMaxDepth() const;
 
+    void setFireflyClamp(std::optional<float> maxBrightness);
+    std::optional<float> getFireflyClamp() const;
+
     void setExposure(float stops);
     float getExposure() const;
 

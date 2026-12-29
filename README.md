@@ -40,7 +40,7 @@ cmake --build build -j
 ## Run the viewer
 
 ```bash
-./build/examples/viewer/PartoViewer [model.glb] [sky.hdr] [--samples N] [--time SECONDS] [--output render.png]
+./build/examples/viewer/PartoViewer [model.glb] [sky.hdr] [--samples N] [--time SECONDS] [--clamp BRIGHTNESS] [--output render.png]
 ```
 
 Everything is optional and can come in any order; a file ending in `.hdr` is used as the sky.
@@ -50,6 +50,7 @@ With no model you get a small demo scene, and with no `.hdr` file a sun and a pl
 | --- | --- |
 | `--samples N` | Stop after N samples per pixel (default 10000) |
 | `--time SECONDS` | Stop after this many seconds, if that comes first |
+| `--clamp BRIGHTNESS` | Cap bounced light to remove fireflies; 10 is a good start |
 | `--output render.png` | Save the image when the render stops; missing folders are created |
 
 Moving the camera starts the render over, and it is saved again when it stops.
