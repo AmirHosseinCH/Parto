@@ -2,7 +2,12 @@
 
 A small GPU path tracer written in C++23, using OpenGL 4.6 compute shaders.
 
-![The viewer: a damaged sci-fi helmet between a gold and a mirror sphere, under an overcast sky](screenshots/damaged-helmet-overcast-sky.png)
+## Gallery
+
+<p>
+  <img src="screenshots/damaged-helmet-overcast-sky.png" alt="Damaged helmet under an overcast sky" width="49%">
+  <img src="screenshots/chess-scene.png" alt="Marble pawn and king on a cracked chess board" width="49%">
+</p>
 
 ## Features
 
