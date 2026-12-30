@@ -639,7 +639,17 @@ struct RenderEngine::Impl {
         uploadedContentVersion = scene.getContentVersion();
     }
 
+    bool hasSceneChanges() const {
+        return scene
+               && (uploadedCameraVersion != scene->getCameraVersion() || uploadedContentVersion != scene->getContentVersion()
+                   || uploadedLightVersion != scene->getLightVersion()
+                   || uploadedEnvironmentVersion != scene->getEnvironmentVersion());
+    }
+
     bool finished() const {
+        if (hasSceneChanges()) {
+            return false;
+        }
         if (sampleCount >= maxSamples) {
             return true;
         }

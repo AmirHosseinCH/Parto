@@ -133,6 +133,26 @@ Parto::saveImage("render.png", engine.readImage());
 The [documentation](docs/README.md) covers the whole API: building scenes, loading models and skies,
 driving `RenderEngine` yourself (in Qt Quick too) and `RenderJob`'s settings.
 
+## Tests
+
+```bash
+ctest --test-dir build
+```
+
+- `scene` and `loader` need nothing special. `engine`, `render` and `renderjob` need OpenGL 4.6, and show as
+  skipped without it.
+- `render` renders small scenes and compares them with the pictures in `tests/references`. When one doesn't
+  match, it saves `NAME-actual.png` and `NAME-difference.png` in `build/tests`.
+- If you changed how things look on purpose and the new pictures are right, replace the references, look
+  at them, and commit them with your change:
+
+```bash
+./build/tests/PartoRenderTest --update
+```
+
+GitHub Actions builds Parto and runs every test on each pull request and each push to `main`, using software
+OpenGL ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+
 ## Third-party code
 
 - [glad](https://github.com/Dav1dde/glad) 0.1.36 (`src/third_party/glad`): the generated loader is public domain; `khrplatform.h` is under the Khronos license in its header.

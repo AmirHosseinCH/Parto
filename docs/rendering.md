@@ -117,8 +117,9 @@ if (engine.isFinished()) {
 
 - After that, `render()` adds no more samples, but it still applies exposure and tone mapping changes.
 - The time counts from the first sample after the picture last started over. Moving the camera or any other
-  scene change, a new size or a new max depth all start the picture and the clock over at the next `render()`,
-  and `isFinished()` becomes `false` again.
+  scene change, a new size or a new max depth all start the picture and the clock over at the next `render()`.
+  `isFinished()` turns `false` as soon as you make the change, so a `while (!engine.isFinished())` loop
+  renders the new picture.
 - Raising the sample limit, or lifting the time limit with `setTimeLimit(std::nullopt)`, carries on from where
   it stopped.
 
