@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  linux:
+    name: Linux, ${{ matrix.compiler }}, ${{ matrix.build-type }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: g++-13
+            build-type: Release
+          - compiler: g++-14
+            build-type: Debug
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-13 g++-14 libassimp-dev libglfw3-dev libgl1-mesa-dri xvfb
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DCMAKE_BUILD_TYPE=${{ matrix.build-type }}
+
+      - name: Build
+        run: cmake --build build -j "$(nproc)"
+
+      - name: Test
+        env:
+          LIBGL_ALWAYS_SOFTWARE: 1
+          MESA_GL_VERSION_OVERRIDE: 4.6
+          MESA_GLSL_VERSION_OVERRIDE: 460
+          PARTO_TEST_REQUIRE_OPENGL: 1
+        run: xvfb-run -a ctest --test-dir build --output-on-failure
+
+      - name: Keep the pictures that didn't match
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: render-test-${{ matrix.compiler }}-${{ matrix.build-type }}
+          path: build/tests/*.png
+          if-no-files-found: ignore

@@ -24,6 +24,7 @@ If Parto is already on disk, `add_subdirectory(path/to/Parto)` works the same wa
 | `PARTO_BUILD_LOADER` | `ON` | `OFF` |
 | `PARTO_BUILD_RENDER_JOB` | `ON` | `OFF` |
 | `PARTO_BUILD_EXAMPLES` | `ON` (needs the two above) | `OFF` |
+| `PARTO_BUILD_TESTS` | `ON` (needs the loader and RenderJob) | `OFF` |
 
 `Parto::Parto` alone has no dependencies besides OpenGL, so turn on only what you use.
 

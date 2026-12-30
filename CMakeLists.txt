@@ -17,6 +17,8 @@ option(PARTO_BUILD_RENDER_JOB "Build PartoRenderJob, which renders in its own wi
 option(PARTO_BUILD_LOADER "Build PartoLoader, which reads model files with assimp" ${PROJECT_IS_TOP_LEVEL})
 cmake_dependent_option(PARTO_BUILD_EXAMPLES "Build the Parto example apps" ${PROJECT_IS_TOP_LEVEL}
     "PARTO_BUILD_RENDER_JOB;PARTO_BUILD_LOADER" OFF)
+cmake_dependent_option(PARTO_BUILD_TESTS "Build the Parto tests" ${PROJECT_IS_TOP_LEVEL}
+    "PARTO_BUILD_RENDER_JOB;PARTO_BUILD_LOADER" OFF)
 
 function(parto_target_defaults target)
     set_target_properties(${target} PROPERTIES
@@ -44,4 +46,9 @@ endif()
 
 if (PARTO_BUILD_EXAMPLES)
     add_subdirectory(examples)
+endif()
+
+if (PARTO_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
 endif()
