@@ -1,7 +1,7 @@
 # Scenes
 
 `Parto::Scene` (`#include <parto/scene.h>`) holds everything that is rendered: the camera, textures,
-materials, spheres, meshes, lights and the sky. It is plain data: no OpenGL, and you can build it before any
+materials, spheres, meshes and the objects that place them, lights and the sky. It is plain data: no OpenGL, and you can build it before any
 window exists.
 
 ```cpp
@@ -9,7 +9,8 @@ Parto::Scene scene;   // default camera at the origin looking down -z, the defau
 ```
 
 Values are copied into the scene. Functions that add something you will refer to later return its **index**:
-`addTexture` returns a texture index for materials, and `addMaterial` returns a material index for spheres and meshes.
+`addTexture` returns a texture index for materials, `addMaterial` returns a material index for spheres and meshes,
+and `addMesh` returns a mesh index for objects.
 
 ## Camera
 
@@ -122,7 +123,8 @@ and they get texture coordinates that wrap around them like a globe.
 
 ## Meshes
 
-A mesh is a list of triangles with one material:
+A mesh is a list of triangles with one material. `addMesh` stores it and returns its index, but **a mesh
+isn't drawn until an object places it** (see [Objects](#objects)):
 
 ```cpp
 Parto::Mesh floor;
@@ -131,7 +133,8 @@ floor.normals = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}};
 floor.uvs = {{0, 0}, {4, 0}, {4, 4}, {0, 4}};   // repeats the texture 4 times each way
 floor.indices = {0, 1, 2, 0, 2, 3};
 floor.material = tiles;
-scene.addMesh(std::move(floor));
+const std::uint32_t floorMesh = scene.addMesh(std::move(floor));
+scene.addObject({.meshes = {floorMesh}});   // draws it where it is
 ```
 
 | Field | Rule | Meaning |
@@ -146,6 +149,31 @@ The order of a triangle's corners does not matter: both sides of every surface a
 Normals don't have to be unit length; Parto normalises them.
 
 To load meshes from files, see [Loading and saving files](loading-and-saving.md).
+
+## Objects
+
+An object places one or more meshes with a position, rotation and scale. A mesh can be placed by any number
+of objects, and its triangles are stored only once:
+
+```cpp
+const std::uint32_t post = scene.addMesh(makePost(wood));   // a mesh of your own
+for (int i = 0; i < 10; ++i) {
+    scene.addObject({.meshes = {post}, .transform = {.position = {i * 2.0f, 0, 0}, .rotation = {0, i * 15.0f, 0}}});
+}
+```
+
+| `Transform` field | Default | Rule | Meaning |
+| --- | --- | --- | --- |
+| `position` | (0, 0, 0) | finite | Where the meshes' origin goes |
+| `rotation` | (0, 0, 0) | finite | Degrees around the x, y and z axes |
+| `scale` | (1, 1, 1) | finite, not 0 on any axis | Size along each axis; a negative value mirrors |
+
+The meshes are scaled first, then turned around x, then around y, then around z, and then moved to `position`.
+Normals follow along, so a sphere scaled flat still shades smoothly.
+
+`addObject` returns the object's index, and `setObjectTransform(index, transform)` moves the object later.
+Moving objects is cheap: the meshes stay as they are, and only a small BVH over the objects is rebuilt.
+An object may have no meshes; it draws nothing.
 
 ## Lights
 
@@ -217,14 +245,16 @@ and starts the picture over. How much work a change causes:
 | Camera | `setCamera` | Small: fine to change every frame |
 | Lights and sky brightness | `addLight`, `setLight`, `setSkyIntensity` | Small: fine to change every frame |
 | Environment map | `setEnvironment`, `clearEnvironment` | Rebuilds the map's sampling tables; grows with the map's size, so a large map can cause a short pause |
-| Content | `addTexture`, `addMaterial`, `addSphere`, `addMesh` | Uploads everything again and rebuilds the BVH; grows with the number of triangles and textures, so batch your additions rather than adding one thing per frame |
+| Objects | `addObject`, `setObjectTransform` | Small: rebuilds the BVH over the objects and the list of glowing triangles; fine to change every frame |
+| Content | `addTexture`, `addMaterial`, `addSphere`, `addMesh` | Uploads everything again and rebuilds every mesh's BVH; grows with the number of triangles and textures, so batch your additions rather than adding one thing per frame |
 
 Things that are not possible yet: removing anything, and changing a material, sphere or mesh after adding it.
+An object can be moved, but not given other meshes.
 To get rid of something, build a new `Scene` and pass it to `RenderEngine::setScene`.
 
-The getters (`getCamera`, `getTextures`, `getMaterials`, `getSpheres`, `getMeshes`, `getLights`,
+The getters (`getCamera`, `getTextures`, `getMaterials`, `getSpheres`, `getMeshes`, `getObjects`, `getLights`,
 `getSkyIntensity`, `getEnvironment`) return what you added. `getCameraVersion`, `getContentVersion`,
-`getLightVersion` and `getEnvironmentVersion` return numbers that change every time that part changes,
+`getObjectVersion`, `getLightVersion` and `getEnvironmentVersion` return numbers that change every time that part changes,
 which tells you whether anything changed since you last looked.
 
 **Lifetime and threads:** the engine keeps a pointer to the scene, so the scene must live as long as the

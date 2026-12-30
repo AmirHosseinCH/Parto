@@ -12,7 +12,7 @@ A small GPU path tracer written in C++23, using OpenGL 4.6 compute shaders.
 ## Features
 
 - Progressive path tracing: the image keeps refining while the camera stays still
-- Spheres and triangle meshes, with a BVH built on the CPU
+- Spheres and triangle meshes, placed as movable objects (one mesh can be placed many times), with BVHs built on the CPU
 - Metallic-roughness materials (GGX microfacets with Smith shadowing and Schlick Fresnel), with base color, metallic, roughness, normal and emission textures
 - Directional, point and spot lights, plus emissive spheres and triangles
 - HDR environment maps (`.hdr`) with importance sampling

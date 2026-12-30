@@ -12,13 +12,9 @@ namespace {
 const std::filesystem::path modelFolder = PARTO_MODELS_DIR;
 
 void addPiece(Parto::Scene& scene, const std::filesystem::path& file, Parto::Vec3 square) {
-    Parto::Model model = Parto::loadModel(modelFolder / file);
-    for (Parto::Mesh& mesh : model.meshes) {
-        for (Parto::Vec3& position : mesh.positions) {
-            position += square;
-        }
-    }
-    Parto::addModel(scene, std::move(model));
+    Parto::Object piece = Parto::addModel(scene, Parto::loadModel(modelFolder / file));
+    piece.transform.position = square;
+    scene.addObject(std::move(piece));
 }
 
 }
@@ -48,7 +44,7 @@ int main() {
                     });
 
     try {
-        Parto::addModel(scene, Parto::loadModel(modelFolder / "cracked-marble-chessboard.glb"));
+        scene.addObject(Parto::addModel(scene, Parto::loadModel(modelFolder / "cracked-marble-chessboard.glb")));
         addPiece(scene, "white-marble-pawn.glb", {-1.5f, 0.0f, 0.5f});
         addPiece(scene, "black-marble-king.glb", {1.5f, 0.0f, -0.5f});
 

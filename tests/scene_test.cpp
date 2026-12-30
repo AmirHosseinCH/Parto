@@ -21,10 +21,12 @@ struct Versions {
     std::uint64_t content;
     std::uint64_t light;
     std::uint64_t environment;
+    std::uint64_t object;
 };
 
 Versions versionsOf(const Parto::Scene& scene) {
-    return {scene.getCameraVersion(), scene.getContentVersion(), scene.getLightVersion(), scene.getEnvironmentVersion()};
+    return {scene.getCameraVersion(), scene.getContentVersion(), scene.getLightVersion(), scene.getEnvironmentVersion(),
+            scene.getObjectVersion()};
 }
 
 Parto::Image image(std::uint32_t width, std::uint32_t height) {
@@ -93,25 +95,65 @@ void testSpheresAndMeshes() {
     checkThrows<std::invalid_argument>([&] { scene.addSphere({.center = {0, 0, -5}, .radius = 0}); }, "addSphere rejects radius 0");
     checkThrows<std::invalid_argument>([&] { scene.addSphere({.center = {0, 0, -5}, .radius = 1, .material = 1}); }, "addSphere rejects a material that wasn't added");
 
-    scene.addMesh(triangle(material));
-    check(scene.getMeshes().size() == 1, "addMesh adds a mesh");
+    check(scene.addMesh(triangle(material)) == 0 && scene.getMeshes().size() == 1, "addMesh adds a mesh and returns its index");
 
     Parto::Mesh mesh = triangle(material);
     mesh.indices.pop_back();
-    checkThrows<std::invalid_argument>([&] { scene.addMesh(mesh); }, "addMesh rejects indices that aren't whole triangles");
+    checkThrows<std::invalid_argument>([&] { return scene.addMesh(mesh); }, "addMesh rejects indices that aren't whole triangles");
     mesh = triangle(material);
     mesh.indices[2] = 3;
-    checkThrows<std::invalid_argument>([&] { scene.addMesh(mesh); }, "addMesh rejects an index past the positions");
+    checkThrows<std::invalid_argument>([&] { return scene.addMesh(mesh); }, "addMesh rejects an index past the positions");
     mesh = triangle(material);
     mesh.normals = {{0, 0, 1}};
-    checkThrows<std::invalid_argument>([&] { scene.addMesh(mesh); }, "addMesh rejects a normal count that doesn't match");
+    checkThrows<std::invalid_argument>([&] { return scene.addMesh(mesh); }, "addMesh rejects a normal count that doesn't match");
     mesh.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 0}};
-    checkThrows<std::invalid_argument>([&] { scene.addMesh(mesh); }, "addMesh rejects a zero normal");
+    checkThrows<std::invalid_argument>([&] { return scene.addMesh(mesh); }, "addMesh rejects a zero normal");
     mesh = triangle(material);
     mesh.uvs = {{0, 0}, {1, 0}};
-    checkThrows<std::invalid_argument>([&] { scene.addMesh(mesh); }, "addMesh rejects a uv count that doesn't match");
-    checkThrows<std::invalid_argument>([&] { scene.addMesh(triangle(1)); }, "addMesh rejects a material that wasn't added");
+    checkThrows<std::invalid_argument>([&] { return scene.addMesh(mesh); }, "addMesh rejects a uv count that doesn't match");
+    checkThrows<std::invalid_argument>([&] { return scene.addMesh(triangle(1)); }, "addMesh rejects a material that wasn't added");
     check(scene.getMeshes().size() == 1, "rejected meshes aren't added");
+}
+
+void testObjects() {
+    Parto::Scene scene;
+    const std::uint32_t material = scene.addMaterial({});
+    const std::uint32_t first = scene.addMesh(triangle(material));
+    const std::uint32_t second = scene.addMesh(triangle(material));
+    check(first == 0 && second == 1, "addMesh returns 0, 1, 2...");
+    check(scene.getObjects().empty(), "adding meshes places nothing");
+
+    const Parto::Object defaults;
+    check(defaults.meshes.empty() && defaults.transform.position == Parto::Vec3{} && defaults.transform.rotation == Parto::Vec3{}
+              && defaults.transform.scale == Parto::Vec3{1},
+          "an object starts with no meshes, at the origin, unturned and at scale 1");
+
+    check(scene.addObject({.meshes = {first, second}}) == 0 && scene.addObject({.meshes = {first}, .transform = {.position = {1, 2, 3}}}) == 1,
+          "addObject returns 0, 1, 2...");
+    check(scene.getObjects().size() == 2 && scene.getObjects()[1].meshes == std::vector<std::uint32_t>{first}
+              && scene.getObjects()[1].transform.position == Parto::Vec3{1, 2, 3},
+          "getObjects returns what was added");
+    check(scene.addObject({}) == 2, "an object may have no meshes");
+
+    checkThrows<std::invalid_argument>([&] { return scene.addObject({.meshes = {2}}); }, "addObject rejects a mesh that wasn't added");
+    checkThrows<std::invalid_argument>([&] { return scene.addObject({.transform = {.position = {nan, 0, 0}}}); }, "addObject rejects a NaN position");
+    checkThrows<std::invalid_argument>([&] { return scene.addObject({.transform = {.rotation = {0, infinity, 0}}}); },
+                                       "addObject rejects an infinite rotation");
+    checkThrows<std::invalid_argument>([&] { return scene.addObject({.transform = {.scale = {1, 0, 1}}}); },
+                                       "addObject rejects a scale of 0 on any axis");
+    checkThrows<std::invalid_argument>([&] { return scene.addObject({.transform = {.scale = {1, 1, nan}}}); }, "addObject rejects a NaN scale");
+    check(scene.getObjects().size() == 3, "rejected objects aren't added");
+    check(scene.addObject({.transform = {.scale = {-1, 2, 0.5f}}}) == 3, "addObject accepts a negative scale, which mirrors");
+
+    const Parto::Transform moved{.position = {4, 5, 6}, .rotation = {0, 90, 0}, .scale = Parto::Vec3{2}};
+    scene.setObjectTransform(1, moved);
+    const Parto::Object& object = scene.getObjects()[1];
+    check(object.transform.position == moved.position && object.transform.rotation == moved.rotation
+              && object.transform.scale == moved.scale && object.meshes == std::vector<std::uint32_t>{first},
+          "setObjectTransform replaces only the transform");
+    checkThrows<std::invalid_argument>([&] { scene.setObjectTransform(4, moved); }, "setObjectTransform rejects an object that wasn't added");
+    checkThrows<std::invalid_argument>([&] { scene.setObjectTransform(1, {.scale = Parto::Vec3{0}}); }, "setObjectTransform rejects a bad transform");
+    check(scene.getObjects()[1].transform.position == moved.position, "a rejected transform keeps the old one");
 }
 
 void testLightsAndSky() {
@@ -147,43 +189,54 @@ void testVersions() {
     const Parto::Scene other;
     Versions before = versionsOf(scene);
     const Versions otherVersions = versionsOf(other);
-    check(before.camera != otherVersions.camera && before.content != otherVersions.content, "two scenes never share versions");
+    check(before.camera != otherVersions.camera && before.content != otherVersions.content && before.object != otherVersions.object,
+          "two scenes never share versions");
 
-    const auto expectChanged = [&](bool camera, bool content, bool light, bool environment, const char* what) {
+    const auto expectChanged = [&](bool camera, bool content, bool light, bool environment, bool object, const char* what) {
         const Versions after = versionsOf(scene);
         check((after.camera != before.camera) == camera && (after.content != before.content) == content
-                  && (after.light != before.light) == light && (after.environment != before.environment) == environment,
+                  && (after.light != before.light) == light && (after.environment != before.environment) == environment
+                  && (after.object != before.object) == object,
               what);
         before = after;
     };
 
     scene.setCamera({.position = {0, 0, 1}});
-    expectChanged(true, false, false, false, "setCamera changes only the camera version");
+    expectChanged(true, false, false, false, false, "setCamera changes only the camera version");
     const std::uint32_t material = scene.addMaterial({});
-    expectChanged(false, true, false, false, "addMaterial changes only the content version");
+    expectChanged(false, true, false, false, false, "addMaterial changes only the content version");
     scene.addTexture(image(1, 1));
-    expectChanged(false, true, false, false, "addTexture changes only the content version");
+    expectChanged(false, true, false, false, false, "addTexture changes only the content version");
     scene.addSphere({.center = {0, 0, -5}, .radius = 1, .material = material});
-    expectChanged(false, true, false, false, "addSphere changes only the content version");
-    scene.addMesh(triangle(material));
-    expectChanged(false, true, false, false, "addMesh changes only the content version");
+    expectChanged(false, true, false, false, false, "addSphere changes only the content version");
+    const std::uint32_t mesh = scene.addMesh(triangle(material));
+    expectChanged(false, true, false, false, false, "addMesh changes only the content version");
+    scene.addObject({.meshes = {mesh}});
+    expectChanged(false, false, false, false, true, "addObject changes only the object version");
+    scene.setObjectTransform(0, {.position = {1, 0, 0}});
+    expectChanged(false, false, false, false, true, "setObjectTransform changes only the object version");
     scene.addLight({});
-    expectChanged(false, false, true, false, "addLight changes only the light version");
+    expectChanged(false, false, true, false, false, "addLight changes only the light version");
     scene.setLight(0, {.intensity = 2});
-    expectChanged(false, false, true, false, "setLight changes only the light version");
+    expectChanged(false, false, true, false, false, "setLight changes only the light version");
     scene.setSkyIntensity(0.5f);
-    expectChanged(false, false, true, false, "setSkyIntensity changes only the light version");
+    expectChanged(false, false, true, false, false, "setSkyIntensity changes only the light version");
     scene.setEnvironment({.width = 1, .height = 1, .pixels = {1, 1, 1}});
-    expectChanged(false, false, false, true, "setEnvironment changes only the environment version");
+    expectChanged(false, false, false, true, false, "setEnvironment changes only the environment version");
     scene.clearEnvironment();
-    expectChanged(false, false, false, true, "clearEnvironment changes only the environment version");
+    expectChanged(false, false, false, true, false, "clearEnvironment changes only the environment version");
 
     try {
         scene.addSphere({.center = {0, 0, -5}, .radius = -1});
     }
     catch (const std::invalid_argument&) {
     }
-    expectChanged(false, false, false, false, "a rejected change leaves every version alone");
+    try {
+        scene.setObjectTransform(0, {.scale = Parto::Vec3{0}});
+    }
+    catch (const std::invalid_argument&) {
+    }
+    expectChanged(false, false, false, false, false, "a rejected change leaves every version alone");
 }
 
 }
@@ -193,6 +246,7 @@ int main() {
     PartoTest::run("camera", testCamera);
     PartoTest::run("textures and materials", testTexturesAndMaterials);
     PartoTest::run("spheres and meshes", testSpheresAndMeshes);
+    PartoTest::run("objects", testObjects);
     PartoTest::run("lights and sky", testLightsAndSky);
     PartoTest::run("versions", testVersions);
     return PartoTest::finish();

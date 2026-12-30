@@ -22,6 +22,16 @@ namespace {
 
 constexpr float nan = std::numeric_limits<float>::quiet_NaN();
 
+Parto::Mesh square(std::uint32_t material) {
+    return {
+        .positions = {{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}},
+        .normals = {},
+        .uvs = {},
+        .indices = {0, 1, 2, 0, 2, 3},
+        .material = material,
+    };
+}
+
 Parto::Scene litScene() {
     Parto::Scene scene;
     scene.setCamera({.position = {0, 1, 5}, .lookAt = {0, 0.5f, 0}, .verticalFov = 40});
@@ -29,6 +39,8 @@ Parto::Scene litScene() {
     const std::uint32_t gold = scene.addMaterial({.baseColor = {1, 0.71f, 0.29f}, .metallic = 1, .roughness = 0.3f});
     scene.addSphere({.center = {0, -1000, 0}, .radius = 1000, .material = ground});
     scene.addSphere({.center = {0, 0.6f, 0}, .radius = 0.6f, .material = gold});
+    const std::uint32_t wall = scene.addMesh(square(ground));
+    scene.addObject({.meshes = {wall}, .transform = {.position = {0, 1, -2}, .scale = Parto::Vec3{2}}});
     scene.addLight({.type = Parto::LightType::Directional, .intensity = 3, .direction = {0.5f, -1, -0.4f}});
     scene.setSkyIntensity(0.5f);
     return scene;
@@ -147,6 +159,9 @@ void testSampleCounting() {
     changing.setCamera({.position = {0, 1, 6}, .lookAt = {0, 0.5f, 0}, .verticalFov = 40});
     check(!engine.isFinished(), "a scene change makes isFinished() false right away");
     renderSamples(engine, 10);
+    changing.setObjectTransform(0, {.position = {0, 1, -3}});
+    check(!engine.isFinished(), "moving an object makes isFinished() false right away");
+    renderSamples(engine, 10);
     engine.resize(30, 18);
     check(!engine.isFinished(), "a new size makes isFinished() false right away");
 }
@@ -180,6 +195,8 @@ void testRestarts() {
     expectRestart([&] { scene.setSkyIntensity(0.4f); }, "changing the sky");
     expectRestart([&] { scene.setLight(0, {.type = Parto::LightType::Directional, .intensity = 2}); }, "changing a light");
     expectRestart([&] { scene.setEnvironment({.width = 2, .height = 1, .pixels = {1, 1, 1, 1, 1, 1}}); }, "setting an environment map");
+    expectRestart([&] { scene.setObjectTransform(0, {.position = {0.5f, 1, -2}}); }, "moving an object");
+    expectRestart([&] { scene.addObject({.meshes = {0}}); }, "placing a mesh again");
     expectRestart([&] { engine.resize(30, 18); }, "a new size");
     expectRestart([&] { engine.setMaxDepth(4); }, "a new max depth");
     expectRestart([&] { engine.setFireflyClamp(5.0f); }, "a new firefly clamp");
@@ -261,6 +278,76 @@ void testFireflyClamp() {
     const Parto::Image unclamped = render(std::nullopt);
     check(channelAt(unclamped, 8, 8, 0) > 150, "a mirror shows the bright sky");
     check(render(1.0f).pixels == unclamped.pixels, "the firefly clamp leaves light that reflected only once alone");
+}
+
+void testObjects() {
+    Parto::Scene scene;
+    scene.setCamera({.position = {0, 0, 0}, .lookAt = {0, 0, -1}, .verticalFov = 30});
+    scene.setSkyIntensity(0);
+    const std::uint32_t glow = scene.addMaterial({.baseColor = {0, 0, 0}, .emission = Parto::Vec3{1}});
+    const std::uint32_t wall = scene.addMesh(square(glow));
+    const std::uint32_t flat = scene.addMesh({
+        .positions = {{0, 0, -5}, {1, 0, -5}, {2, 0, -5}},
+        .normals = {},
+        .uvs = {},
+        .indices = {0, 1, 2},
+        .material = glow,
+    });
+
+    Parto::RenderEngine engine{glfwGetProcAddress};
+    engine.setScene(&scene);
+    engine.resize(16, 16);
+    engine.setToneMapping(Parto::ToneMapping::None);
+    check(everyPixelIs(renderImage(engine, 2), 0, 0, 0), "a mesh that no object uses isn't drawn");
+
+    scene.addObject({});
+    scene.addObject({.meshes = {flat}, .transform = {.position = {0, 0, -5}, .scale = Parto::Vec3{10}}});
+    check(everyPixelIs(renderImage(engine, 2), 0, 0, 0), "objects with no meshes, or with only flat triangles, draw nothing");
+
+    const std::uint32_t object = scene.addObject({.meshes = {wall}, .transform = {.position = {0, 0, -5}, .scale = Parto::Vec3{10}}});
+    check(everyPixelIs(renderImage(engine, 2), 255, 255, 255), "placing the mesh draws it");
+
+    scene.setObjectTransform(object, {.position = {0, 0, 5}, .scale = Parto::Vec3{10}});
+    check(everyPixelIs(renderImage(engine, 2), 0, 0, 0), "moving the object behind the camera takes it out of the picture");
+}
+
+void testMovingObjects() {
+    const Parto::Transform moved{.position = {0.5f, 1.2f, -2.5f}, .rotation = {0, 20, 5}, .scale = {1.5f, 1, 1}};
+    Parto::Scene scene = litScene();
+    Parto::RenderEngine engine{glfwGetProcAddress};
+    engine.setScene(&scene);
+    engine.resize(32, 18);
+    renderSamples(engine, 4);
+    scene.setObjectTransform(0, moved);
+    const Parto::Image afterMove = renderImage(engine, 8);
+
+    Parto::Scene placed = litScene();
+    placed.setObjectTransform(0, moved);
+    Parto::RenderEngine fresh{glfwGetProcAddress};
+    fresh.setScene(&placed);
+    fresh.resize(32, 18);
+    check(renderImage(fresh, 8).pixels == afterMove.pixels, "moving an object gives exactly the picture of one placed there from the start");
+}
+
+void testChangingContent() {
+    const auto addLamp = [](Parto::Scene& scene) {
+        const std::uint32_t glow = scene.addMaterial({.baseColor = {0, 0, 0}, .emission = {20, 15, 10}});
+        scene.addSphere({.center = {-1, 1.5f, 0.5f}, .radius = 0.2f, .material = glow});
+    };
+    Parto::Scene scene = litScene();
+    Parto::RenderEngine engine{glfwGetProcAddress};
+    engine.setScene(&scene);
+    engine.resize(32, 18);
+    renderSamples(engine, 4);
+    addLamp(scene);
+    const Parto::Image afterChange = renderImage(engine, 8);
+
+    Parto::Scene built = litScene();
+    addLamp(built);
+    Parto::RenderEngine fresh{glfwGetProcAddress};
+    fresh.setScene(&built);
+    fresh.resize(32, 18);
+    check(renderImage(fresh, 8).pixels == afterChange.pixels, "adding a lamp gives exactly the picture of a scene built with it");
 }
 
 void testImageOrientation() {
@@ -349,6 +436,9 @@ int main() {
     PartoTest::run("time limit", testTimeLimit);
     PartoTest::run("display values", testDisplayValues);
     PartoTest::run("firefly clamp", testFireflyClamp);
+    PartoTest::run("objects", testObjects);
+    PartoTest::run("moving objects", testMovingObjects);
+    PartoTest::run("changing content", testChangingContent);
     PartoTest::run("image orientation", testImageOrientation);
     PartoTest::run("present", testPresent);
     PartoTest::run("determinism", testDeterminism);

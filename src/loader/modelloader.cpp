@@ -320,7 +320,7 @@ Model loadModel(const std::filesystem::path& path) {
     return model;
 }
 
-void addModel(Scene& scene, Model model) {
+Object addModel(Scene& scene, Model model) {
     const auto isTexture = [&](std::uint32_t texture) {
         return texture == noTexture || texture < model.textures.size();
     };
@@ -359,10 +359,13 @@ void addModel(Scene& scene, Model model) {
         material.emissionTexture = toScene(material.emissionTexture);
         sceneMaterials.push_back(scene.addMaterial(material));
     }
+    Object object;
+    object.meshes.reserve(model.meshes.size());
     for (Mesh& mesh : model.meshes) {
         mesh.material = sceneMaterials[mesh.material];
-        scene.addMesh(std::move(mesh));
+        object.meshes.push_back(scene.addMesh(std::move(mesh)));
     }
+    return object;
 }
 
 HdrImage loadHdrImage(const std::filesystem::path& path) {

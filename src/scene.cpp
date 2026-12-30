@@ -29,6 +29,16 @@ bool isTextureIndex(std::uint32_t index, std::size_t textureCount) {
     return index == noTexture || index < textureCount;
 }
 
+void checkTransform(const Transform& transform, const char* where) {
+    if (!transform.position.isFinite() || !transform.rotation.isFinite()) {
+        throw std::invalid_argument{std::string{where} + ": transform.position and transform.rotation must be finite."};
+    }
+    const Vec3& scale = transform.scale;
+    if (!scale.isFinite() || scale.x == 0.0f || scale.y == 0.0f || scale.z == 0.0f) {
+        throw std::invalid_argument{std::string{where} + ": transform.scale must be finite and not 0 on any axis."};
+    }
+}
+
 void checkMaterial(const Material& material, std::size_t textureCount, const char* where) {
     const Vec3& color = material.baseColor;
 
@@ -94,7 +104,7 @@ void checkLight(const Light& light, const char* where) {
 }
 
 Scene::Scene() : cameraVersion{nextVersion()}, contentVersion{nextVersion()},
-    lightVersion{nextVersion()}, environmentVersion{nextVersion()} {}
+    lightVersion{nextVersion()}, environmentVersion{nextVersion()}, objectVersion{nextVersion()} {}
 
 void Scene::setCamera(const Camera& newCamera) {
     if (!newCamera.position.isFinite() || !newCamera.lookAt.isFinite() || !newCamera.up.isFinite()) {
@@ -171,7 +181,7 @@ std::span<const Sphere> Scene::getSpheres() const {
     return spheres;
 }
 
-void Scene::addMesh(Mesh mesh) {
+std::uint32_t Scene::addMesh(Mesh mesh) {
     if (mesh.indices.size() % 3 != 0) {
         throw std::invalid_argument{"Scene::addMesh: indices must hold three per triangle."};
     }
@@ -208,10 +218,38 @@ void Scene::addMesh(Mesh mesh) {
 
     meshes.push_back(std::move(mesh));
     contentVersion = nextVersion();
+    return static_cast<std::uint32_t>(meshes.size() - 1);
 }
 
 std::span<const Mesh> Scene::getMeshes() const {
     return meshes;
+}
+
+std::uint32_t Scene::addObject(Object object) {
+    for (const std::uint32_t mesh : object.meshes) {
+        if (mesh >= meshes.size()) {
+            throw std::invalid_argument{"Scene::addObject: every mesh must be an index returned by addMesh."};
+        }
+    }
+    checkTransform(object.transform, "Scene::addObject");
+
+    objects.push_back(std::move(object));
+    objectVersion = nextVersion();
+    return static_cast<std::uint32_t>(objects.size() - 1);
+}
+
+void Scene::setObjectTransform(std::uint32_t index, const Transform& transform) {
+    if (index >= objects.size()) {
+        throw std::invalid_argument{"Scene::setObjectTransform: index must be one returned by addObject."};
+    }
+    checkTransform(transform, "Scene::setObjectTransform");
+
+    objects[index].transform = transform;
+    objectVersion = nextVersion();
+}
+
+std::span<const Object> Scene::getObjects() const {
+    return objects;
 }
 
 std::uint32_t Scene::addLight(const Light& light) {
@@ -287,6 +325,10 @@ std::uint64_t Scene::getLightVersion() const {
 
 std::uint64_t Scene::getEnvironmentVersion() const {
     return environmentVersion;
+}
+
+std::uint64_t Scene::getObjectVersion() const {
+    return objectVersion;
 }
 
 }

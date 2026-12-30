@@ -60,7 +60,7 @@ With `Parto::Loader` you can load a glTF model and an `.hdr` sky:
 
 ```cpp
 Parto::Model model = Parto::loadModel("model.glb");
-Parto::addModel(scene, std::move(model));
+scene.addObject(Parto::addModel(scene, std::move(model)));
 scene.setEnvironment(Parto::loadHdrImage("sky.hdr"));
 ```
 

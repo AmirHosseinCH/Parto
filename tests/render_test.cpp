@@ -22,6 +22,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using PartoTest::check;
 
@@ -79,7 +80,7 @@ Parto::Scene materials() {
     scene.addSphere({.center = {-0.7f, 0.6f, 0}, .radius = 0.6f, .material = gold});
     scene.addSphere({.center = {0.7f, 0.6f, 0}, .radius = 0.6f, .material = mirror});
     scene.addSphere({.center = {2.1f, 0.6f, 0}, .radius = 0.6f, .material = plastic});
-    scene.addMesh(box({0, 0.35f, 1.6f}, 0.35f, 30, white));
+    scene.addObject({.meshes = {scene.addMesh(box({0, 0.35f, 1.6f}, 0.35f, 30, white))}});
     scene.addLight({.type = Parto::LightType::Directional, .color = {1, 0.95f, 0.85f}, .intensity = 3, .direction = {0.5f, -1, -0.4f}});
     scene.setSkyIntensity(0.6f);
     return scene;
@@ -117,7 +118,7 @@ Parto::Scene emitters() {
     scene.addSphere({.center = {-0.4f, 0.5f, 0}, .radius = 0.5f, .material = white});
     scene.addSphere({.center = {0.8f, 0.4f, 0.4f}, .radius = 0.4f, .material = glossy});
     scene.addSphere({.center = {-1.4f, 1.3f, -0.3f}, .radius = 0.25f, .material = warm});
-    scene.addMesh(rectangle({1.8f, 0, -0.8f}, {0, 0, 1.4f}, {0, 1.6f, 0}, cool));
+    scene.addObject({.meshes = {scene.addMesh(rectangle({1.8f, 0, -0.8f}, {0, 0, 1.4f}, {0, 1.6f, 0}, cool))}});
     scene.setSkyIntensity(0);
     return scene;
 }
@@ -156,7 +157,7 @@ Parto::Scene environment() {
 Parto::Scene textures() {
     Parto::Scene scene;
     scene.setCamera({.position = {0.6f, 0, 4.2f}, .lookAt = {0.6f, 0, 0}, .verticalFov = 45});
-    Parto::addModel(scene, Parto::loadModel(dataFolder / "textured-square.gltf"));
+    scene.addObject(Parto::addModel(scene, Parto::loadModel(dataFolder / "textured-square.gltf")));
     scene.addLight({.type = Parto::LightType::Directional, .intensity = 3, .direction = {0.5f, -0.5f, -1}});
     scene.setSkyIntensity(0.3f);
     return scene;
@@ -184,16 +185,12 @@ Parto::Scene chess() {
         .innerConeAngle = 9,
         .outerConeAngle = 26,
     });
-    Parto::addModel(scene, Parto::loadModel(modelFolder / "cracked-marble-chessboard.glb"));
+    scene.addObject(Parto::addModel(scene, Parto::loadModel(modelFolder / "cracked-marble-chessboard.glb")));
     for (const auto& [file, square] : {std::pair{"white-marble-pawn.glb", Parto::Vec3{-1.5f, 0, 0.5f}},
                                        std::pair{"black-marble-king.glb", Parto::Vec3{1.5f, 0, -0.5f}}}) {
-        Parto::Model model = Parto::loadModel(modelFolder / file);
-        for (Parto::Mesh& mesh : model.meshes) {
-            for (Parto::Vec3& position : mesh.positions) {
-                position += square;
-            }
-        }
-        Parto::addModel(scene, std::move(model));
+        Parto::Object piece = Parto::addModel(scene, Parto::loadModel(modelFolder / file));
+        piece.transform.position = square;
+        scene.addObject(std::move(piece));
     }
     return scene;
 }
@@ -218,10 +215,126 @@ Parto::Scene brightnessSteps() {
     const float brightness[] = {0.05f, 0.2f, 0.5f, 1, 2, 5, 20, 100};
     for (int i = 0; i < 8; ++i) {
         const std::uint32_t material = scene.addMaterial({.baseColor = {0, 0, 0}, .emission = Parto::Vec3{1, 0.5f, 0.2f} * brightness[i]});
-        scene.addMesh(rectangle({-3.95f + static_cast<float>(i), -1, 0}, {0.9f, 0, 0}, {0, 2, 0}, material));
+        scene.addObject({.meshes = {scene.addMesh(rectangle({-3.95f + static_cast<float>(i), -1, 0}, {0.9f, 0, 0}, {0, 2, 0}, material))}});
     }
     scene.setSkyIntensity(0);
     return scene;
+}
+
+Parto::Mesh globe(std::uint32_t material) {
+    constexpr std::uint32_t rings = 24;
+    constexpr std::uint32_t segments = 48;
+    constexpr float pi = std::numbers::pi_v<float>;
+    Parto::Mesh mesh{.positions = {}, .normals = {}, .uvs = {}, .indices = {}, .material = material};
+    for (std::uint32_t ring = 0; ring <= rings; ++ring) {
+        const float polar = pi * static_cast<float>(ring) / rings;
+        for (std::uint32_t segment = 0; segment <= segments; ++segment) {
+            const float azimuth = 2.0f * pi * static_cast<float>(segment) / segments;
+            const Parto::Vec3 point{std::sin(polar) * std::cos(azimuth), std::cos(polar), std::sin(polar) * std::sin(azimuth)};
+            mesh.positions.push_back(point);
+            mesh.normals.push_back(point);
+            mesh.uvs.push_back({static_cast<float>(segment) / segments, 1.0f - static_cast<float>(ring) / rings});
+        }
+    }
+    for (std::uint32_t ring = 0; ring < rings; ++ring) {
+        for (std::uint32_t segment = 0; segment < segments; ++segment) {
+            const std::uint32_t top = ring * (segments + 1) + segment;
+            const std::uint32_t bottom = top + segments + 1;
+            mesh.indices.insert(mesh.indices.end(), {top, bottom, top + 1, top + 1, bottom, bottom + 1});
+        }
+    }
+    return mesh;
+}
+
+Parto::Scene objects() {
+    Parto::Scene scene;
+    scene.setCamera({.position = {0, 2.2f, 7}, .lookAt = {0, 0.8f, 0}, .verticalFov = 40});
+    addGround(scene);
+    scene.addLight({.type = Parto::LightType::Directional, .intensity = 1, .direction = {0.4f, -1, -0.5f}});
+    scene.setSkyIntensity(0.2f);
+
+    Parto::Model texturedSquare = Parto::loadModel(dataFolder / "textured-square.gltf");
+    for (Parto::Material& material : texturedSquare.materials) {
+        material.emission = {};
+    }
+    Parto::Object model = Parto::addModel(scene, std::move(texturedSquare));
+    model.transform = {.position = {-1.6f, 1.1f, 0.3f}, .rotation = {-15, 30, 10}, .scale = {0.7f, 0.9f, 0.8f}};
+    scene.addObject(model);
+    scene.addObject({
+        .meshes = {model.meshes[0]},
+        .transform = {.position = {2.5f, 1.0f, 0.0f}, .rotation = {10, -35, 0}, .scale = {-0.6f, 0.6f, 0.6f}},
+    });
+
+    const std::uint32_t plastic = scene.addMaterial({.baseColor = {0.2f, 0.5f, 0.8f}, .roughness = 0.25f});
+    scene.addObject({
+        .meshes = {scene.addMesh(globe(plastic))},
+        .transform = {.position = {0.9f, 0.55f, 1.2f}, .rotation = {0, 0, 30}, .scale = {0.9f, 0.45f, 0.6f}},
+    });
+
+    const std::uint32_t glow = scene.addMaterial({.baseColor = {0, 0, 0}, .emission = {6, 5, 4}});
+    scene.addObject({
+        .meshes = {scene.addMesh({.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, .normals = {}, .uvs = {}, .indices = {0, 1, 2}, .material = glow})},
+        .transform = {.position = {-1.5f, 3, -1.5f}, .rotation = {90, 0, 0}, .scale = {3, 2, 1}},
+    });
+
+    const std::uint32_t clay = scene.addMaterial({.baseColor = {0.8f, 0.5f, 0.3f}, .roughness = 0.7f});
+    const std::uint32_t cube = scene.addMesh(box({0, 0, 0}, 0.3f, 0, clay));
+    for (int i = 0; i < 9; ++i) {
+        const auto step = static_cast<float>(i);
+        scene.addObject({
+            .meshes = {cube},
+            .transform = {.position = {-2.4f + 0.6f * step, 0.35f + 0.05f * step, -1.5f},
+                          .rotation = {10.0f * step, 25.0f * step, 0},
+                          .scale = {1, 1 + 0.1f * step, 1}},
+        });
+    }
+    return scene;
+}
+
+Parto::Vec3 rotated(Parto::Vec3 v, Parto::Vec3 degrees) {
+    const auto turn = [](float& a, float& b, float angle) {
+        const float c = std::cos(Parto::radians(angle));
+        const float s = std::sin(Parto::radians(angle));
+        const float turnedA = c * a - s * b;
+        b = s * a + c * b;
+        a = turnedA;
+    };
+    turn(v.y, v.z, degrees.x);
+    turn(v.z, v.x, degrees.y);
+    turn(v.x, v.y, degrees.z);
+    return v;
+}
+
+Parto::Scene movedByHand(const Parto::Scene& scene) {
+    Parto::Scene moved;
+    moved.setCamera(scene.getCamera());
+    for (const Parto::Image& texture : scene.getTextures()) {
+        moved.addTexture(texture);
+    }
+    for (const Parto::Material& material : scene.getMaterials()) {
+        moved.addMaterial(material);
+    }
+    for (const Parto::Sphere& sphere : scene.getSpheres()) {
+        moved.addSphere(sphere);
+    }
+    for (const Parto::Light& light : scene.getLights()) {
+        moved.addLight(light);
+    }
+    moved.setSkyIntensity(scene.getSkyIntensity());
+    for (const Parto::Object& object : scene.getObjects()) {
+        const Parto::Transform& transform = object.transform;
+        for (const std::uint32_t index : object.meshes) {
+            Parto::Mesh mesh = scene.getMeshes()[index];
+            for (Parto::Vec3& position : mesh.positions) {
+                position = transform.position + rotated(position * transform.scale, transform.rotation);
+            }
+            for (Parto::Vec3& normal : mesh.normals) {
+                normal = rotated(normal / transform.scale, transform.rotation);
+            }
+            moved.addObject({.meshes = {moved.addMesh(std::move(mesh))}});
+        }
+    }
+    return moved;
 }
 
 struct Picture {
@@ -245,14 +358,13 @@ const Picture pictures[] = {
     {.name = "tone-mapping-pbr-neutral", .build = brightnessSteps, .samples = 4},
 };
 
-Parto::Image render(const Picture& picture) {
-    const Parto::Scene scene = picture.build();
+Parto::Image render(const Parto::Scene& scene, const Picture& settings) {
     Parto::RenderEngine engine{glfwGetProcAddress};
     engine.setScene(&scene);
     engine.resize(width, height);
-    engine.setToneMapping(picture.toneMapping);
-    engine.setFireflyClamp(picture.fireflyClamp);
-    engine.setMaxSamples(picture.samples);
+    engine.setToneMapping(settings.toneMapping);
+    engine.setFireflyClamp(settings.fireflyClamp);
+    engine.setMaxSamples(settings.samples);
     while (!engine.isFinished()) {
         engine.render();
     }
@@ -273,21 +385,14 @@ std::optional<Parto::Image> loadPng(const std::filesystem::path& file) {
     return image;
 }
 
-void compare(const Picture& picture, const Parto::Image& actual) {
-    const std::string name = picture.name;
-    const std::optional<Parto::Image> reference = loadPng(referenceFolder / (name + ".png"));
-    if (!reference || reference->width != actual.width || reference->height != actual.height) {
-        check(false, name + " has no reference picture of the right size; run PartoRenderTest --update to make one");
-        return;
-    }
-
+bool matches(const std::string& name, const Parto::Image& expected, const Parto::Image& actual, bool saveExpected) {
     Parto::Image difference{.width = actual.width, .height = actual.height, .pixels = std::vector<std::uint8_t>(actual.pixels.size(), 255)};
     double total = 0;
     std::size_t farOffPixels = 0;
     for (std::size_t i = 0; i < actual.pixels.size(); i += 4) {
         int largest = 0;
         for (std::size_t channel = 0; channel < 3; ++channel) {
-            const int change = std::abs(actual.pixels[i + channel] - reference->pixels[i + channel]);
+            const int change = std::abs(actual.pixels[i + channel] - expected.pixels[i + channel]);
             total += change;
             largest = std::max(largest, change);
             difference.pixels[i + channel] = static_cast<std::uint8_t>(std::min(255, 8 * change));
@@ -298,13 +403,33 @@ void compare(const Picture& picture, const Parto::Image& actual) {
     const double mean = total / static_cast<double>(3 * pixelCount);
     std::cout << std::format("{}: mean difference {:.3f}, {} pixels far off\n", name, mean, farOffPixels);
 
-    const bool matches = mean <= maxMeanDifference && static_cast<double>(farOffPixels) <= maxFarOffShare * static_cast<double>(pixelCount);
-    if (!matches) {
+    const bool close = mean <= maxMeanDifference && static_cast<double>(farOffPixels) <= maxFarOffShare * static_cast<double>(pixelCount);
+    if (!close) {
+        if (saveExpected) {
+            Parto::saveImage(name + "-expected.png", expected);
+        }
         Parto::saveImage(name + "-actual.png", actual);
         Parto::saveImage(name + "-difference.png", difference);
-        std::cout << "  saved " << name << "-actual.png and " << name << "-difference.png in " << std::filesystem::current_path().string() << '\n';
+        std::cout << "  saved the pictures as " << name << "-*.png in " << std::filesystem::current_path().string() << '\n';
     }
-    check(matches, name + " matches its reference picture");
+    return close;
+}
+
+void compareWithReference(const Picture& picture, const Parto::Image& actual) {
+    const std::string name = picture.name;
+    const std::optional<Parto::Image> reference = loadPng(referenceFolder / (name + ".png"));
+    if (!reference || reference->width != actual.width || reference->height != actual.height) {
+        check(false, name + " has no reference picture of the right size; run PartoRenderTest --update to make one");
+        return;
+    }
+    check(matches(name, *reference, actual, false), name + " matches its reference picture");
+}
+
+void testObjectsMatchMeshesMovedByHand() {
+    const Parto::Scene scene = objects();
+    const Picture settings{.name = "objects", .build = objects};
+    check(matches("objects", render(movedByHand(scene), settings), render(scene, settings), true),
+          "objects look the same as their meshes moved by hand");
 }
 
 }
@@ -314,15 +439,16 @@ int main(int argc, char* argv[]) {
     const PartoTest::GLContext context;
     for (const Picture& picture : pictures) {
         PartoTest::run(picture.name, [&] {
-            const Parto::Image image = render(picture);
+            const Parto::Image image = render(picture.build(), picture);
             if (update) {
                 Parto::saveImage(referenceFolder / (std::string{picture.name} + ".png"), image);
                 std::cout << "updated " << picture.name << ".png\n";
             }
             else {
-                compare(picture, image);
+                compareWithReference(picture, image);
             }
         });
     }
+    PartoTest::run("objects", testObjectsMatchMeshesMovedByHand);
     return PartoTest::finish();
 }

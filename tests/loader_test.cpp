@@ -88,8 +88,9 @@ void testExampleModels() {
 
         Parto::Scene scene;
         const std::size_t meshCount = model.meshes.size();
-        Parto::addModel(scene, std::move(model));
-        check(scene.getMeshes().size() == meshCount, name + " goes into a scene with addModel");
+        const Parto::Object object = Parto::addModel(scene, std::move(model));
+        check(scene.getMeshes().size() == meshCount && object.meshes.size() == meshCount, name + " goes into a scene with addModel");
+        check(scene.addObject(object) == 0, name + " can be placed with addObject");
     }
     check(count > 0, "examples/models has .glb files to test");
 }
@@ -150,12 +151,17 @@ void testAddModel() {
     scene.addTexture({.width = 1, .height = 1, .pixels = {1, 2, 3, 4}});
     scene.addMaterial({});
     scene.addMaterial({});
+    const std::uint32_t firstMesh = scene.addMesh({.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, .normals = {}, .uvs = {}, .indices = {0, 1, 2}});
 
     const Parto::Model model = Parto::loadModel(dataFolder / "textured-square.gltf");
-    Parto::addModel(scene, model);
-    check(scene.getTextures().size() == 4 && scene.getMaterials().size() == 4 && scene.getMeshes().size() == 2,
+    const Parto::Object object = Parto::addModel(scene, model);
+    check(scene.getTextures().size() == 4 && scene.getMaterials().size() == 4 && scene.getMeshes().size() == 3,
           "addModel adds every texture, material and mesh");
-    if (scene.getMaterials().size() != 4 || scene.getMeshes().size() != 2) {
+    check(object.meshes == std::vector<std::uint32_t>{firstMesh + 1, firstMesh + 2}, "addModel returns an object that holds the model's meshes");
+    check(object.transform.position == Parto::Vec3{} && object.transform.rotation == Parto::Vec3{} && object.transform.scale == Parto::Vec3{1},
+          "the object addModel returns is at the origin, unturned and at scale 1");
+    check(scene.getObjects().empty(), "addModel doesn't place the model by itself");
+    if (scene.getMaterials().size() != 4 || scene.getMeshes().size() != 3) {
         return;
     }
     for (std::size_t i = 0; i < model.materials.size(); ++i) {
@@ -164,16 +170,16 @@ void testAddModel() {
         check(after == (before == Parto::noTexture ? Parto::noTexture : before + 1), "texture indices move past the scene's textures");
     }
     for (std::size_t i = 0; i < model.meshes.size(); ++i) {
-        check(scene.getMeshes()[i].material == model.meshes[i].material + 2, "material indices move past the scene's materials");
+        check(scene.getMeshes()[1 + i].material == model.meshes[i].material + 2, "material indices move past the scene's materials");
     }
 
     Parto::Model broken = model;
     broken.materials[0].normalTexture = 7;
-    checkThrows<std::invalid_argument>([&] { Parto::addModel(scene, broken); }, "addModel rejects a texture index past the model's textures");
+    checkThrows<std::invalid_argument>([&] { return Parto::addModel(scene, broken); }, "addModel rejects a texture index past the model's textures");
     broken = model;
     broken.meshes[0].material = 5;
-    checkThrows<std::invalid_argument>([&] { Parto::addModel(scene, broken); }, "addModel rejects a material index past the model's materials");
-    check(scene.getMaterials().size() == 4 && scene.getMeshes().size() == 2, "a rejected model adds nothing");
+    checkThrows<std::invalid_argument>([&] { return Parto::addModel(scene, broken); }, "addModel rejects a material index past the model's materials");
+    check(scene.getMaterials().size() == 4 && scene.getMeshes().size() == 3, "a rejected model adds nothing");
 }
 
 void testLoadErrors() {

@@ -8,6 +8,7 @@
 #include <embedded_shaders.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -75,7 +76,7 @@ constexpr GLint maxDepthLocation = 2;
 constexpr GLuint materialBinding = 1;
 constexpr GLuint triangleBinding = 2;
 constexpr GLuint triangleShadingBinding = 3;
-constexpr GLint triangleCountLocation = 3;
+constexpr GLint instanceCountLocation = 3;
 constexpr GLuint bvhBinding = 4;
 constexpr GLuint triangleUvBinding = 5;
 constexpr GLuint colorTextureUnit = 0;
@@ -93,6 +94,8 @@ constexpr GLuint environmentRowBinding = 8;
 constexpr GLuint environmentTexelBinding = 9;
 constexpr GLint environmentSizeLocation = 8;
 constexpr GLint fireflyClampLocation = 9;
+constexpr GLuint instanceBinding = 10;
+constexpr GLuint topBvhBinding = 11;
 
 GLuint groupCount(int pixels) {
     return static_cast<GLuint>((pixels + localSize - 1) / localSize);
@@ -221,10 +224,11 @@ constexpr std::uint32_t sphereEmitter = 0x80000000u;
 
 struct EmitterSSBO {
     std::uint32_t primitive;
+    std::uint32_t instance;
     float cdf;
 };
 
-static_assert(sizeof(EmitterSSBO) == 8);
+static_assert(sizeof(EmitterSSBO) == 12);
 
 float luminance(const Vec3& color) {
     return 0.2126f * color.x + 0.7152f * color.y + 0.0722f * color.z;
@@ -235,40 +239,145 @@ struct Emitters {
     float totalPower = 0.0f;
 };
 
-Emitters findEmitters(std::span<const Material> materials, std::span<const Sphere> spheres,
-                      std::span<const TriangleSSBO> triangles, std::span<const TriangleShadingSSBO> shading) {
+class EmitterList {
+public:
+    void add(std::uint32_t primitive, std::uint32_t instance, double power) {
+        if (power > 0.0) {
+            total += power;
+            emitters.list.push_back({.primitive = primitive, .instance = instance, .cdf = 0.0f});
+            runningPower.push_back(total);
+        }
+    }
+
+    Emitters finish() {
+        for (std::size_t i = 0; i < emitters.list.size(); ++i) {
+            emitters.list[i].cdf = static_cast<float>(runningPower[i] / total);
+        }
+        if (!emitters.list.empty()) {
+            emitters.list.back().cdf = 1.0f;
+        }
+        emitters.totalPower = static_cast<float>(total);
+        return std::move(emitters);
+    }
+
+private:
     Emitters emitters;
     std::vector<double> runningPower;
     double total = 0.0;
-    const auto add = [&](std::uint32_t primitive, std::uint32_t material, float area) {
-        const double power = double{luminance(materials[material].emission)} * area;
-        if (power > 0.0) {
-            total += power;
-            emitters.list.push_back({.primitive = primitive, .cdf = 0.0f});
-            runningPower.push_back(total);
+};
+
+struct Matrix3 {
+    std::array<Vec3, 3> rows;
+
+    Vec3 operator*(const Vec3& v) const {
+        return {dot(rows[0], v), dot(rows[1], v), dot(rows[2], v)};
+    }
+
+    Vec3 column(std::size_t i) const {
+        return {rows[0][i], rows[1][i], rows[2][i]};
+    }
+};
+
+Matrix3 operator*(const Matrix3& a, const Matrix3& b) {
+    Matrix3 product;
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            product.rows[row][column] = dot(a.rows[row], b.column(column));
         }
-    };
-
-    for (std::size_t i = 0; i < spheres.size(); ++i) {
-        const float radius = spheres[i].radius;
-        add(static_cast<std::uint32_t>(i) | sphereEmitter, spheres[i].material,
-            4.0f * std::numbers::pi_v<float> * radius * radius);
     }
-    for (std::size_t i = 0; i < triangles.size(); ++i) {
-        add(static_cast<std::uint32_t>(i), shading[i].material,
-            0.5f * cross(triangles[i].edge1, triangles[i].edge2).length());
-    }
-
-    for (std::size_t i = 0; i < emitters.list.size(); ++i) {
-        emitters.list[i].cdf = static_cast<float>(runningPower[i] / total);
-    }
-
-    if (!emitters.list.empty()) {
-        emitters.list.back().cdf = 1.0f;
-    }
-    emitters.totalPower = static_cast<float>(total);
-    return emitters;
+    return product;
 }
+
+Matrix3 rotation(const Vec3& degrees) {
+    const float cx = std::cos(radians(degrees.x));
+    const float sx = std::sin(radians(degrees.x));
+    const float cy = std::cos(radians(degrees.y));
+    const float sy = std::sin(radians(degrees.y));
+    const float cz = std::cos(radians(degrees.z));
+    const float sz = std::sin(radians(degrees.z));
+    const Matrix3 aroundX{{Vec3{1, 0, 0}, Vec3{0, cx, -sx}, Vec3{0, sx, cx}}};
+    const Matrix3 aroundY{{Vec3{cy, 0, sy}, Vec3{0, 1, 0}, Vec3{-sy, 0, cy}}};
+    const Matrix3 aroundZ{{Vec3{cz, -sz, 0}, Vec3{sz, cz, 0}, Vec3{0, 0, 1}}};
+    return aroundZ * aroundY * aroundX;
+}
+
+struct Affine {
+    Matrix3 linear;
+    Vec3 translation;
+
+    Vec3 point(const Vec3& p) const {
+        return linear * p + translation;
+    }
+};
+
+Affine objectToWorld(const Transform& transform) {
+    Matrix3 linear = rotation(transform.rotation);
+    for (Vec3& row : linear.rows) {
+        row = row * transform.scale;
+    }
+    return {.linear = linear, .translation = transform.position};
+}
+
+Affine worldToObject(const Transform& transform) {
+    const Matrix3 turn = rotation(transform.rotation);
+    Matrix3 linear;
+    for (std::size_t row = 0; row < 3; ++row) {
+        linear.rows[row] = turn.column(row) / transform.scale[row];
+    }
+    return {.linear = linear, .translation = -(linear * transform.position)};
+}
+
+Bounds transformed(const Bounds& bounds, const Affine& affine) {
+    Bounds result;
+    for (int corner = 0; corner < 8; ++corner) {
+        result.grow(affine.point({
+            corner & 1 ? bounds.max.x : bounds.min.x,
+            corner & 2 ? bounds.max.y : bounds.min.y,
+            corner & 4 ? bounds.max.z : bounds.min.z,
+        }));
+    }
+    return result;
+}
+
+struct AffineSSBO {
+    Vec3 row0;
+    float translation0;
+    Vec3 row1;
+    float translation1;
+    Vec3 row2;
+    float translation2;
+};
+
+static_assert(sizeof(AffineSSBO) == 48);
+
+AffineSSBO affineSSBO(const Affine& affine) {
+    return {
+        .row0 = affine.linear.rows[0],
+        .translation0 = affine.translation.x,
+        .row1 = affine.linear.rows[1],
+        .translation1 = affine.translation.y,
+        .row2 = affine.linear.rows[2],
+        .translation2 = affine.translation.z,
+    };
+}
+
+struct InstanceSSBO {
+    AffineSSBO worldToObject;
+    AffineSSBO objectToWorld;
+    std::uint32_t root;
+    std::uint32_t pad[3]{};
+};
+
+static_assert(sizeof(InstanceSSBO) == 112);
+
+struct MeshBvh {
+    std::uint32_t root = 0;
+    std::uint32_t firstTriangle = 0;
+    std::uint32_t triangleCount = 0;
+    Bounds bounds{};
+    float emission = 0.0f;
+    std::vector<TriangleSSBO> emittingTriangles{};
+};
 
 struct EnvironmentTexelSSBO {
     float cdf;
@@ -369,44 +478,85 @@ private:
     Buffer buffer = createBuffer(capacity, GL_DYNAMIC_STORAGE_BIT);
 };
 
-void packTriangles(std::span<const Mesh> meshes, std::vector<TriangleSSBO>& triangles,
+void packTriangles(const Mesh& mesh, std::vector<TriangleSSBO>& triangles,
                    std::vector<TriangleShadingSSBO>& shading, std::vector<TriangleUvSSBO>& uvs) {
-    for (const Mesh& mesh : meshes) {
-        for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
-            const std::uint32_t i0 = mesh.indices[i];
-            const std::uint32_t i1 = mesh.indices[i + 1];
-            const std::uint32_t i2 = mesh.indices[i + 2];
-            const Vec3 v0 = mesh.positions[i0];
-            const Vec3 edge1 = mesh.positions[i1] - v0;
-            const Vec3 edge2 = mesh.positions[i2] - v0;
-            const Vec3 face = cross(edge1, edge2);
-            if (face.isZero()) {
-                continue;
-            }
+    for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        const std::uint32_t i0 = mesh.indices[i];
+        const std::uint32_t i1 = mesh.indices[i + 1];
+        const std::uint32_t i2 = mesh.indices[i + 2];
+        const Vec3 v0 = mesh.positions[i0];
+        const Vec3 edge1 = mesh.positions[i1] - v0;
+        const Vec3 edge2 = mesh.positions[i2] - v0;
+        const Vec3 face = cross(edge1, edge2);
+        if (face.isZero()) {
+            continue;
+        }
 
-            triangles.push_back({.v0 = v0, .edge1 = edge1, .edge2 = edge2});
+        triangles.push_back({.v0 = v0, .edge1 = edge1, .edge2 = edge2});
 
-            if (mesh.normals.empty()) {
-                const Vec3 n = face.normalized();
-                shading.push_back({.n0 = n, .material = mesh.material, .n1 = n, .n2 = n});
-            }
-            else {
-                shading.push_back({
-                    .n0 = mesh.normals[i0].normalized(),
-                    .material = mesh.material,
-                    .n1 = mesh.normals[i1].normalized(),
-                    .n2 = mesh.normals[i2].normalized(),
-                });
-            }
+        if (mesh.normals.empty()) {
+            const Vec3 n = face.normalized();
+            shading.push_back({.n0 = n, .material = mesh.material, .n1 = n, .n2 = n});
+        }
+        else {
+            shading.push_back({
+                .n0 = mesh.normals[i0].normalized(),
+                .material = mesh.material,
+                .n1 = mesh.normals[i1].normalized(),
+                .n2 = mesh.normals[i2].normalized(),
+            });
+        }
 
-            if (mesh.uvs.empty()) {
-                uvs.push_back({});
-            }
-            else {
-                uvs.push_back({.uv0 = mesh.uvs[i0], .uv1 = mesh.uvs[i1], .uv2 = mesh.uvs[i2]});
-            }
+        if (mesh.uvs.empty()) {
+            uvs.push_back({});
+        }
+        else {
+            uvs.push_back({.uv0 = mesh.uvs[i0], .uv1 = mesh.uvs[i1], .uv2 = mesh.uvs[i2]});
         }
     }
+}
+
+MeshBvh packMesh(const Mesh& mesh, float emission, std::vector<TriangleSSBO>& triangles,
+                 std::vector<TriangleShadingSSBO>& shading, std::vector<TriangleUvSSBO>& uvs, std::vector<BvhNode>& nodes) {
+    std::vector<TriangleSSBO> meshTriangles;
+    std::vector<TriangleShadingSSBO> meshShading;
+    std::vector<TriangleUvSSBO> meshUvs;
+    packTriangles(mesh, meshTriangles, meshShading, meshUvs);
+
+    MeshBvh result{.firstTriangle = static_cast<std::uint32_t>(triangles.size()), .emission = emission};
+    if (meshTriangles.empty()) {
+        return result;
+    }
+
+    std::vector<Bounds> triangleBounds;
+    triangleBounds.reserve(meshTriangles.size());
+    for (const TriangleSSBO& triangle : meshTriangles) {
+        Bounds bounds;
+        bounds.grow(triangle.v0);
+        bounds.grow(triangle.v0 + triangle.edge1);
+        bounds.grow(triangle.v0 + triangle.edge2);
+        triangleBounds.push_back(bounds);
+    }
+    const Bvh bvh = buildBvh(triangleBounds);
+
+    result.root = static_cast<std::uint32_t>(nodes.size());
+    result.triangleCount = static_cast<std::uint32_t>(meshTriangles.size());
+    result.bounds = {.min = bvh.nodes[0].boundsMin, .max = bvh.nodes[0].boundsMax};
+    for (BvhNode node : bvh.nodes) {
+        node.leftOrFirst += node.count > 0 ? result.firstTriangle : result.root;
+        nodes.push_back(node);
+    }
+
+    std::vector<TriangleSSBO> orderedTriangles = reordered(meshTriangles, bvh.order);
+    const std::vector<TriangleShadingSSBO> orderedShading = reordered(meshShading, bvh.order);
+    const std::vector<TriangleUvSSBO> orderedUvs = reordered(meshUvs, bvh.order);
+    triangles.insert(triangles.end(), orderedTriangles.begin(), orderedTriangles.end());
+    shading.insert(shading.end(), orderedShading.begin(), orderedShading.end());
+    uvs.insert(uvs.end(), orderedUvs.begin(), orderedUvs.end());
+    if (emission > 0.0f) {
+        result.emittingTriangles = std::move(orderedTriangles);
+    }
+    return result;
 }
 
 std::vector<std::uint8_t> resized(const Image& image, std::uint32_t width, std::uint32_t height) {
@@ -491,6 +641,8 @@ struct RenderEngine::Impl {
     StorageBuffer triangleUvBuffer;
     StorageBuffer lightBuffer;
     StorageBuffer emitterBuffer;
+    StorageBuffer instanceBuffer;
+    StorageBuffer topBvhBuffer;
     Texture environment;
     StorageBuffer environmentRowBuffer;
     StorageBuffer environmentTexelBuffer;
@@ -501,6 +653,8 @@ struct RenderEngine::Impl {
     std::optional<std::uint64_t> uploadedContentVersion;
     std::optional<std::uint64_t> uploadedLightVersion;
     std::optional<std::uint64_t> uploadedEnvironmentVersion;
+    std::optional<std::uint64_t> uploadedObjectVersion;
+    std::vector<MeshBvh> meshBvhs;
     int width = 0;
     int height = 0;
     std::uint32_t sampleCount = 0;
@@ -609,41 +763,84 @@ struct RenderEngine::Impl {
         std::vector<TriangleSSBO> triangleData;
         std::vector<TriangleShadingSSBO> shadingData;
         std::vector<TriangleUvSSBO> uvData;
-        packTriangles(scene.getMeshes(), triangleData, shadingData, uvData);
-
-        std::vector<Bounds> triangleBounds;
-        triangleBounds.reserve(triangleData.size());
-        for (const TriangleSSBO& triangle : triangleData) {
-            Bounds bounds;
-            bounds.grow(triangle.v0);
-            bounds.grow(triangle.v0 + triangle.edge1);
-            bounds.grow(triangle.v0 + triangle.edge2);
-            triangleBounds.push_back(bounds);
+        std::vector<BvhNode> nodeData;
+        meshBvhs.clear();
+        meshBvhs.reserve(scene.getMeshes().size());
+        for (const Mesh& mesh : scene.getMeshes()) {
+            const float emission = luminance(scene.getMaterials()[mesh.material].emission);
+            meshBvhs.push_back(packMesh(mesh, emission, triangleData, shadingData, uvData, nodeData));
         }
-        const Bvh bvh = buildBvh(triangleBounds);
-
-        const std::vector<TriangleSSBO> orderedTriangles = reordered(triangleData, bvh.order);
-        const std::vector<TriangleShadingSSBO> orderedShading = reordered(shadingData, bvh.order);
-        triangleBuffer.upload(orderedTriangles);
-        triangleShadingBuffer.upload(orderedShading);
-        triangleUvBuffer.upload(reordered(uvData, bvh.order));
-        bvhBuffer.upload(bvh.nodes);
-
-        const Emitters emitters = findEmitters(scene.getMaterials(), scene.getSpheres(), orderedTriangles, orderedShading);
-        emitterBuffer.upload(emitters.list);
-        glProgramUniform1ui(pathtrace.id(), emitterCountLocation, static_cast<GLuint>(emitters.list.size()));
-        glProgramUniform1f(pathtrace.id(), emitterPowerLocation, emitters.totalPower);
+        triangleBuffer.upload(triangleData);
+        triangleShadingBuffer.upload(shadingData);
+        triangleUvBuffer.upload(uvData);
+        bvhBuffer.upload(nodeData);
 
         glProgramUniform1ui(pathtrace.id(), sphereCountLocation, static_cast<GLuint>(sphereData.size()));
-        glProgramUniform1ui(pathtrace.id(), triangleCountLocation, static_cast<GLuint>(triangleData.size()));
         uploadedContentVersion = scene.getContentVersion();
+    }
+
+    void uploadObjects(const Scene& scene) {
+        std::vector<InstanceSSBO> instanceData;
+        std::vector<Bounds> instanceBounds;
+        std::vector<std::uint32_t> instanceMeshes;
+        std::vector<Matrix3> instanceLinear;
+        for (const Object& object : scene.getObjects()) {
+            const Affine toWorld = objectToWorld(object.transform);
+            const Affine toObject = worldToObject(object.transform);
+            for (const std::uint32_t mesh : object.meshes) {
+                const MeshBvh& meshBvh = meshBvhs[mesh];
+                if (meshBvh.triangleCount == 0) {
+                    continue;
+                }
+                instanceData.push_back({
+                    .worldToObject = affineSSBO(toObject),
+                    .objectToWorld = affineSSBO(toWorld),
+                    .root = meshBvh.root,
+                });
+                instanceBounds.push_back(transformed(meshBvh.bounds, toWorld));
+                instanceMeshes.push_back(mesh);
+                instanceLinear.push_back(toWorld.linear);
+            }
+        }
+
+        const Bvh topBvh = buildBvh(instanceBounds);
+        instanceBuffer.upload(reordered(instanceData, topBvh.order));
+        topBvhBuffer.upload(topBvh.nodes);
+        glProgramUniform1ui(pathtrace.id(), instanceCountLocation, static_cast<GLuint>(instanceData.size()));
+
+        EmitterList emitters;
+        const std::span<const Material> materials = scene.getMaterials();
+        const std::span<const Sphere> spheres = scene.getSpheres();
+        for (std::size_t i = 0; i < spheres.size(); ++i) {
+            const double radius = spheres[i].radius;
+            emitters.add(static_cast<std::uint32_t>(i) | sphereEmitter, 0,
+                         luminance(materials[spheres[i].material].emission) * 4.0 * std::numbers::pi * radius * radius);
+        }
+        for (std::size_t instance = 0; instance < topBvh.order.size(); ++instance) {
+            const std::uint32_t original = topBvh.order[instance];
+            const MeshBvh& meshBvh = meshBvhs[instanceMeshes[original]];
+            const Matrix3& linear = instanceLinear[original];
+            for (std::size_t i = 0; i < meshBvh.emittingTriangles.size(); ++i) {
+                const TriangleSSBO& triangle = meshBvh.emittingTriangles[i];
+                const double area = 0.5 * cross(linear * triangle.edge1, linear * triangle.edge2).length();
+                emitters.add(meshBvh.firstTriangle + static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(instance),
+                             meshBvh.emission * area);
+            }
+        }
+
+        const Emitters emitterData = emitters.finish();
+        emitterBuffer.upload(emitterData.list);
+        glProgramUniform1ui(pathtrace.id(), emitterCountLocation, static_cast<GLuint>(emitterData.list.size()));
+        glProgramUniform1f(pathtrace.id(), emitterPowerLocation, emitterData.totalPower);
+        uploadedObjectVersion = scene.getObjectVersion();
     }
 
     bool hasSceneChanges() const {
         return scene
                && (uploadedCameraVersion != scene->getCameraVersion() || uploadedContentVersion != scene->getContentVersion()
                    || uploadedLightVersion != scene->getLightVersion()
-                   || uploadedEnvironmentVersion != scene->getEnvironmentVersion());
+                   || uploadedEnvironmentVersion != scene->getEnvironmentVersion()
+                   || uploadedObjectVersion != scene->getObjectVersion());
     }
 
     bool finished() const {
@@ -681,6 +878,8 @@ struct RenderEngine::Impl {
         triangleUvBuffer.bind(triangleUvBinding);
         lightBuffer.bind(lightBinding);
         emitterBuffer.bind(emitterBinding);
+        instanceBuffer.bind(instanceBinding);
+        topBvhBuffer.bind(topBvhBinding);
         environmentRowBuffer.bind(environmentRowBinding);
         environmentTexelBuffer.bind(environmentTexelBinding);
         glBindTextureUnit(colorTextureUnit, srgbTextures.id());
@@ -741,6 +940,7 @@ void RenderEngine::setScene(const Scene* scene) {
     impl->uploadedContentVersion.reset();
     impl->uploadedLightVersion.reset();
     impl->uploadedEnvironmentVersion.reset();
+    impl->uploadedObjectVersion.reset();
 }
 
 void RenderEngine::resize(int width, int height) {
@@ -780,6 +980,11 @@ void RenderEngine::render() {
     }
     if (impl->uploadedContentVersion != scene.getContentVersion()) {
         impl->uploadContent(scene);
+        impl->uploadedObjectVersion.reset();
+        changed = true;
+    }
+    if (impl->uploadedObjectVersion != scene.getObjectVersion()) {
+        impl->uploadObjects(scene);
         changed = true;
     }
     if (impl->uploadedLightVersion != scene.getLightVersion()) {

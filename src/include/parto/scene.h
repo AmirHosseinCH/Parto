@@ -4,6 +4,7 @@
 #include <parto/camera.h>
 #include <parto/material.h>
 #include <parto/mesh.h>
+#include <parto/object.h>
 #include <parto/sphere.h>
 #include <parto/image.h>
 #include <parto/light.h>
@@ -33,8 +34,12 @@ public:
     void addSphere(const Sphere& sphere);
     std::span<const Sphere> getSpheres() const;
 
-    void addMesh(Mesh mesh);
+    [[nodiscard]] std::uint32_t addMesh(Mesh mesh);
     std::span<const Mesh> getMeshes() const;
+
+    std::uint32_t addObject(Object object);
+    void setObjectTransform(std::uint32_t index, const Transform& transform);
+    std::span<const Object> getObjects() const;
 
     std::uint32_t addLight(const Light& light);
     void setLight(std::uint32_t index, const Light& light);
@@ -51,6 +56,7 @@ public:
     std::uint64_t getContentVersion() const;
     std::uint64_t getLightVersion() const;
     std::uint64_t getEnvironmentVersion() const;
+    std::uint64_t getObjectVersion() const;
 
 private:
     Camera camera;
@@ -58,6 +64,7 @@ private:
     std::vector<Material> materials;
     std::vector<Sphere> spheres;
     std::vector<Mesh> meshes;
+    std::vector<Object> objects;
     std::vector<Light> lights;
     float skyIntensity{1.0f};
     HdrImage environment;
@@ -65,6 +72,7 @@ private:
     std::uint64_t contentVersion;
     std::uint64_t lightVersion;
     std::uint64_t environmentVersion;
+    std::uint64_t objectVersion;
 };
 
 }

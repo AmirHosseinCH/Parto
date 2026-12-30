@@ -6,7 +6,7 @@ Turn it on with `PARTO_BUILD_LOADER` and link `Parto::Loader`. It uses assimp to
 | Function | Does | Throws |
 | --- | --- | --- |
 | `Model loadModel(path)` | Reads a model file | `std::runtime_error` if it can't be read or has no triangles |
-| `void addModel(Scene&, Model)` | Adds a loaded model to a scene | `std::invalid_argument` if the model's indices are wrong or the scene has no room for its textures |
+| `Object addModel(Scene&, Model)` | Adds a loaded model's textures, materials and meshes to a scene, and returns an object that holds its meshes | `std::invalid_argument` if the model's indices are wrong or the scene has no room for its textures |
 | `HdrImage loadHdrImage(path)` | Reads an image as linear floats, for `Scene::setEnvironment` | `std::runtime_error` if it can't be read |
 | `void saveImage(path, image)` | Writes an `Image` as a PNG | `std::invalid_argument` for a bad image or a name not ending in `.png`; `std::runtime_error` if it can't be written |
 
@@ -19,7 +19,7 @@ Parto::Model model = Parto::loadModel("model.glb");
 for (const std::string& warning : model.warnings) {
     std::cerr << warning << '\n';   // for example a texture file that's missing
 }
-Parto::addModel(scene, std::move(model));
+scene.addObject(Parto::addModel(scene, std::move(model)));
 ```
 
 `loadModel` reads any format assimp reads; glTF 2.0 (`.gltf`, `.glb`) works best, because its materials
@@ -36,7 +36,8 @@ struct Model {
 ```
 
 `addModel` adds the textures, materials and meshes to the scene and fixes up the indices, so a model can
-go into a scene that already has other things in it.
+go into a scene that already has other things in it. It returns an [object](scene.md#objects) that holds the
+model's meshes at the origin, but doesn't place it: nothing is drawn until you pass the object to `scene.addObject`.
 
 What is read from the file:
 
@@ -53,8 +54,9 @@ A texture that can't be read is left out with a warning, and the material keeps 
 
 ### Placing a model
 
-The model keeps the units and position it was made with, which may not suit your scene. Change the
-positions before calling `addModel`. This helper scales a model to a given size and stands it on a point:
+The model keeps the units and position it was made with, which may not suit your scene. Give its object a
+transform before placing it. This helper works out a transform that scales a model to a given size and
+stands it on a point:
 
 ```cpp
 #include <parto/modelloader.h>
@@ -64,7 +66,7 @@ positions before calling `addModel`. This helper scales a model to a given size 
 
 // Scales the model so its largest side is `size` long, and moves it so the middle of its
 // bottom sits on `bottomCenter`.
-void placeModel(Parto::Model& model, Parto::Vec3 bottomCenter, float size) {
+Parto::Transform placement(const Parto::Model& model, Parto::Vec3 bottomCenter, float size) {
     Parto::Vec3 low{std::numeric_limits<float>::infinity()};
     Parto::Vec3 high{-std::numeric_limits<float>::infinity()};
     for (const Parto::Mesh& mesh : model.meshes) {
@@ -78,15 +80,26 @@ void placeModel(Parto::Model& model, Parto::Vec3 bottomCenter, float size) {
     const float widest = std::max({extent.x, extent.y, extent.z});
     const float scale = widest > 0.0f ? size / widest : 1.0f;
     const Parto::Vec3 anchor{(low.x + high.x) / 2.0f, low.y, (low.z + high.z) / 2.0f};
-    for (Parto::Mesh& mesh : model.meshes) {
-        for (Parto::Vec3& position : mesh.positions) {
-            position = bottomCenter + (position - anchor) * scale;
-        }
-    }
+    return {.position = bottomCenter - anchor * scale, .scale = Parto::Vec3{scale}};
 }
 ```
 
-Normals don't need changing for a uniform scale and a move.
+```cpp
+const Parto::Transform transform = placement(model, {0, 0, 0}, 2);
+Parto::Object object = Parto::addModel(scene, std::move(model));
+object.transform = transform;
+scene.addObject(object);
+```
+
+To show the same model several times, add it once and place its object again with other transforms:
+
+```cpp
+Parto::Object pawn = Parto::addModel(scene, Parto::loadModel("pawn.glb"));
+for (int i = 0; i < 8; ++i) {
+    pawn.transform.position = {i - 3.5f, 0, 2.5f};
+    scene.addObject(pawn);
+}
+```
 
 ## HDR skies
 

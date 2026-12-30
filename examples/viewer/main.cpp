@@ -42,7 +42,7 @@ Parto::Mesh makeCube(Parto::Vec3 center, float halfSize, float turnDegrees, std:
     return cube;
 }
 
-void placeModel(Parto::Model& model, Parto::Vec3 bottomCenter, float size) {
+Parto::Transform placement(const Parto::Model& model, Parto::Vec3 bottomCenter, float size) {
     Parto::Vec3 low{std::numeric_limits<float>::infinity()};
     Parto::Vec3 high{-std::numeric_limits<float>::infinity()};
     for (const Parto::Mesh& mesh : model.meshes) {
@@ -56,11 +56,7 @@ void placeModel(Parto::Model& model, Parto::Vec3 bottomCenter, float size) {
     const float widest = std::max({extent.x, extent.y, extent.z});
     const float scale = widest > 0.0f ? size / widest : 1.0f;
     const Parto::Vec3 anchor{(low.x + high.x) / 2.0f, low.y, (low.z + high.z) / 2.0f};
-    for (Parto::Mesh& mesh : model.meshes) {
-        for (Parto::Vec3& position : mesh.positions) {
-            position = bottomCenter + (position - anchor) * scale;
-        }
-    }
+    return {.position = bottomCenter - anchor * scale, .scale = Parto::Vec3{scale}};
 }
 
 bool hasExtension(const std::filesystem::path& path, std::string_view wanted) {
@@ -148,8 +144,10 @@ int main(int argc, char* argv[]) {
             for (const std::string& warning : model.warnings) {
                 std::cerr << warning << '\n';
             }
-            placeModel(model, {0, -5, -20}, 10);
-            Parto::addModel(scene, std::move(model));
+            const Parto::Transform transform = placement(model, {0, -5, -20}, 10);
+            Parto::Object object = Parto::addModel(scene, std::move(model));
+            object.transform = transform;
+            scene.addObject(std::move(object));
         }
     }
     catch (const std::exception& error) {
@@ -161,7 +159,7 @@ int main(int argc, char* argv[]) {
         const auto redPlastic = scene.addMaterial({.baseColor = {0.8f, 0.05f, 0.05f}, .metallic = 0, .roughness = 0.3f});
         const auto bluePlastic = scene.addMaterial({.baseColor = {0.1f, 0.2f, 0.8f}, .metallic = 0, .roughness = 0.5f});
         scene.addSphere({ .center = {0, 0, -20}, .radius = 5, .material = redPlastic });
-        scene.addMesh(makeCube({5, -3.55f, -12}, 1.5f, 30, bluePlastic));
+        scene.addObject({.meshes = {scene.addMesh(makeCube({5, -3.55f, -12}, 1.5f, 30, bluePlastic))}});
         const auto glow = scene.addMaterial({.baseColor = {0, 0, 0}, .emission = {6.0f, 3.0f, 1.0f}});
         scene.addSphere({ .center = {-4, -4.05f, -11}, .radius = 1, .material = glow });
     }

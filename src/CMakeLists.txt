@@ -25,6 +25,7 @@ target_sources(Parto PUBLIC
 	include/parto/math.h
 	include/parto/material.h
 	include/parto/mesh.h
+	include/parto/object.h
 	include/parto/image.h
 	include/parto/light.h
 )
